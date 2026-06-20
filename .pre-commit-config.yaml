@@ -1,0 +1,26 @@
+# Pre-commit configuration for GraphOS
+# Run 'pre-commit install' to set up hooks locally.
+
+repos:
+  # 1. Secret Leakage Scanner
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.18.2
+    hooks:
+      - id: gitleaks
+        name: Gitleaks Secret Scanner
+        description: Detect hardcoded secrets and API keys before staging.
+
+  # 2. Python Linter
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.3.0
+    hooks:
+      - id: ruff
+        name: Ruff Linter
+        args: [ --fix ]
+
+  # 3. Python Formatter
+  - repo: https://github.com/psf/black
+    rev: 24.2.0
+    hooks:
+      - id: black
+        name: Black Code Formatter
