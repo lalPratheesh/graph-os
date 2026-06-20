@@ -2,8 +2,8 @@ from datetime import datetime
 import os
 from tools.schema import AVAILABLE_TOOLS_JSON_SCHEMA
 
-USER_PROFILE_PATH = "USER.md"
-SKILLS_PATH = "SKILLS.md"
+USER_PROFILE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "USER.md")
+SKILLS_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "SKILLS.md")
 OPERATING_SYSTEM = "Windows 11"
 
 system_prompt = """
