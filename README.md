@@ -73,10 +73,15 @@ The agent is equipped with several custom tools for interacting with the system 
    cd ChatAgent
    ```
 
-2. **Initialize Environment Variables:**
+2. **Initialize Environment Variables & User Profile:**
    Copy `.env.example` to `.env` and fill in your API credentials:
    ```bash
    cp .env.example .env
+   ```
+
+   Copy the user profile template and customize your preferences:
+   ```bash
+   cp prompt/USER.md.example prompt/USER.md
    ```
 
 3. **Install Dependencies:**
