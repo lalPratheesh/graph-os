@@ -163,3 +163,4 @@ slack_bot.log
 *.sqlite
 *.sqlite-shm
 *.sqlite-wal
+prompt/USER.md
