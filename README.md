@@ -95,12 +95,10 @@ The agent is equipped with several custom tools for interacting with the system 
 ### 🎮 Running the Agent
 
 #### 💻 Interactive CLI Chat
-To run the interactive console chat application:
-1. Uncomment the execution block at the end of [main.py](file:///d:/AI/LangGraph/ChatAgent/main.py).
-2. Run the application:
-   ```bash
-   python main.py
-   ```
+To run the interactive console chat application directly, execute:
+```bash
+python main.py
+```
 
 #### ⚡ Running the Slack Bridge Bot
 To spin up the Slack bot adapter running in socket mode:

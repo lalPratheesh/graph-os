@@ -125,53 +125,53 @@ memory.setup()
 app = graph.compile(checkpointer=memory)
 
 # 6. Run the Graph Application
-# if __name__ == "__main__":
-#     print("Graph Visualization:")
-#     app.get_graph().print_ascii()
+if __name__ == "__main__":
+    print("Graph Visualization:")
+    app.get_graph().print_ascii()
 
-#     session_id = str(uuid.uuid4())
-#     print("\nStarting chat... (Type 'quit' or 'exit' to stop)\n")
+    session_id = str(uuid.uuid4())
+    print("\nStarting chat... (Type 'quit' or 'exit' to stop)\n")
 
-#     # The thread_id configuration separates different conversations in the memory checkpointer
-#     config = {
-#         "configurable": {"thread_id": session_id},
-#         "timeout": 30, # Optional: Hard timeout (in seconds) for the entire graph execution turn
-#         "recursion_limit": 15, # Hard limit on the number of nodes the graph can execute in a single turn
-#     }
+    # The thread_id configuration separates different conversations in the memory checkpointer
+    config = {
+        "configurable": {"thread_id": session_id},
+        "timeout": 30, # Optional: Hard timeout (in seconds) for the entire graph execution turn
+        "recursion_limit": 15, # Hard limit on the number of nodes the graph can execute in a single turn
+    }
 
-#     while True:
-#         user_input = input("You: ")
-#         if user_input.lower() in ["quit", "exit", "q"]:
-#             print("Ending chat.")
-#             break
+    while True:
+        user_input = input("You: ")
+        if user_input.lower() in ["quit", "exit", "q"]:
+            print("Ending chat.")
+            break
             
-#         sanitized_input = sanitize_input(user_input)
-#         if not sanitized_input:
-#             continue
+        sanitized_input = sanitize_input(user_input)
+        if not sanitized_input:
+            continue
             
-#         try:
-#             # The checkpointer automatically loads the previous history and appends this new message.
-#             current_state = app.invoke({"messages": [("user", sanitized_input)]}, config=config)
+        try:
+            # The checkpointer automatically loads the previous history and appends this new message.
+            current_state = app.invoke({"messages": [("user", sanitized_input)]}, config=config)
             
-#             # Extract and print the final response from the AI
-#             ai_message = current_state["messages"][-1]
-#             content = ai_message.content
+            # Extract and print the final response from the AI
+            ai_message = current_state["messages"][-1]
+            content = ai_message.content
             
-#             if isinstance(content, list):
-#                 # Handle cases where the LLM returns multimodal/complex blocks
-#                 text_blocks = [block.get("text") for block in content if isinstance(block, dict) and block.get("type") == "text"]
-#                 response_text = "".join(filter(None, text_blocks))
-#             else:
-#                 # Standard text string response
-#                 response_text = str(content)
+            if isinstance(content, list):
+                # Handle cases where the LLM returns multimodal/complex blocks
+                text_blocks = [block.get("text") for block in content if isinstance(block, dict) and block.get("type") == "text"]
+                response_text = "".join(filter(None, text_blocks))
+            else:
+                # Standard text string response
+                response_text = str(content)
                 
-#             print(f"AI: {response_text}\n")
+            print(f"AI: {response_text}\n")
             
-#         except TimeoutError:
-#             print("AI: I'm sorry, but that request took too long to process and timed out. Please try asking again.\n")
-#         except GraphRecursionError:
-#             print("AI: I reached the maximum number of allowed steps (recursion limit) and had to stop. Please simplify your request or check for forbidden commands.\n")
-#         except Exception as e:
-#             print(f"AI: An unexpected error occurred: {e}\n")
+        except TimeoutError:
+            print("AI: I'm sorry, but that request took too long to process and timed out. Please try asking again.\n")
+        except GraphRecursionError:
+            print("AI: I reached the maximum number of allowed steps (recursion limit) and had to stop. Please simplify your request or check for forbidden commands.\n")
+        except Exception as e:
+            print(f"AI: An unexpected error occurred: {e}\n")
     
-#     print("Goodbye!")
+    print("Goodbye!")
