@@ -76,7 +76,7 @@ def read_file_cached(filepath: str, default_content: str = "") -> str:
         _file_mtimes[filepath] = 0.0
     return _file_cache.get(filepath, default_content)
 
-def get_system_prompt():
+def get_system_prompt(state: dict = None):
     user_profile = read_file_cached(USER_PROFILE_PATH, "No user profile found.")
     skills_content = read_file_cached(SKILLS_PATH, "No skills information found.")
     current_time = datetime.now().strftime("%A, %B %d, %Y %I:%M %p")
@@ -85,5 +85,11 @@ def get_system_prompt():
     prompt = prompt.replace("{OPERATING_SYSTEM}", OPERATING_SYSTEM)
     prompt = prompt.replace("{AVAILABLE_TOOLS_JSON_SCHEMA}", AVAILABLE_TOOLS_JSON_SCHEMA)
     prompt += f"\n\nSystem Note: The current date and time is {current_time}."
+    
+    if state and state.get("plan"):
+        plan_items = "\n".join(state["plan"])
+        prompt += f"\n\n<active_task_plan>\nCRITICAL INSTRUCTION: You are executing a complex multi-step task following this active checklist:\n{plan_items}\n\nExecute the next remaining uncompleted step ([ ]). As you complete steps or discover new requirements, call the `update_task_plan` tool to mark completed steps ([x]) and keep the checklist accurate.\n</active_task_plan>"
+    else:
+        prompt += "\n\n<planning_guidance>\nWhen tasked with complex, multi-step technical workflows, you MUST call the `create_task_plan` tool FIRST to establish an actionable TODO checklist before calling any execution tools.\n</planning_guidance>"
     
     return prompt.strip()

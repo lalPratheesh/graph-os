@@ -9,6 +9,9 @@ from tools.weather import get_weather
 from tools.calculator import calculator
 from tools.shell_executor import execute_shell_command, get_battery_status
 from tools.fs_tool import fs_list_directory, fs_search_files, fs_get_file_info, fs_read_file
+from tools.screenshot import take_screenshot
+from tools.media_control import control_media
+from tools.plan_tool import create_task_plan, update_task_plan
 
 TOOLS = [
     internet_search,
@@ -19,7 +22,11 @@ TOOLS = [
     fs_list_directory,
     fs_search_files,
     fs_get_file_info,
-    fs_read_file
+    fs_read_file,
+    take_screenshot,
+    control_media,
+    create_task_plan,
+    update_task_plan
 ]
 
 # Generate a formatted JSON schema string for all available tools

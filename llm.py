@@ -51,7 +51,7 @@ def trim_messages(messages: list, max_messages: int = 20) -> list:
 
 
 def generate_response_or_tool(state: dict):
-    system_prompt = get_system_prompt()
+    system_prompt = get_system_prompt(state)
     messages = state["messages"]
     
     # Trim history to manage context window and token usage without clearing graph memory saver
