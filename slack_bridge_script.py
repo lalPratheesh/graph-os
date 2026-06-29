@@ -1,6 +1,7 @@
 import os
 import uuid
 import threading
+import time
 import re
 from contextlib import contextmanager
 from logger import get_logger
@@ -132,81 +133,209 @@ logger.info("\n" + graph.get_graph().draw_ascii())
 # Initialize the Slack app with your Bot Token
 app = App(token=os.environ.get("SLACK_BOT_USER_OAUTH_TOKEN"))
 
-# Listen for any message events (or specifically "@app.event('app_mention')")
-@app.message(".*")
-def handle_slack_message(message, say):
-    user_input = message.get("text")
-    if user_input is None or not user_input.strip():
-        # Ignore empty, metadata-only, or deleted messages silently
+# LRU deduplication cache for incoming Slack events
+processed_messages = {}
+processed_messages_lock = threading.Lock()
+
+def is_duplicate_message(event: dict) -> bool:
+    msg_id = event.get("client_msg_id") or f"{event.get('channel')}-{event.get('ts')}"
+    now = time.time()
+    with processed_messages_lock:
+        expired = [k for k, t in processed_messages.items() if now - t > 60]
+        for k in expired:
+            del processed_messages[k]
+        if msg_id in processed_messages:
+            return True
+        processed_messages[msg_id] = now
+        return False
+
+def _process_message_background(event, say):
+    user_input = event.get("text")
+    if not user_input:
         return
 
     try:
-        # Invoke your LangGraph agent
-        # Assuming your graph's state schema uses a 'messages' key
-        
-        # Fix memory persistence by tying session_id to the Slack thread or user
-        channel_id = message.get("channel", "unknown")
-        thread_ts = message.get("thread_ts")
-        session_id = f"thread-{channel_id}-{thread_ts}" if thread_ts else f"user-{channel_id}-{message.get('user', 'unknown')}"
+        channel_id = event.get("channel", "unknown")
+        thread_ts = event.get("thread_ts")
+        session_id = f"thread-{channel_id}-{thread_ts}" if thread_ts else f"user-{channel_id}-{event.get('user', 'unknown')}"
 
-        # Use the managed lock to queue messages for the same session sequentially and auto-cleanup
         with manage_session_lock(session_id):
-            # The thread_id configuration separates different conversations in the memory checkpointer
             config = {
                 "configurable": {"thread_id": session_id},
                 "timeout": 30, # Optional: Hard timeout (in seconds) for the entire graph execution turn
                 "recursion_limit": 15, # Hard limit on the number of nodes the graph can execute in a single turn
             }
-            sanitized_input = sanitize_input(user_input)
+            # Clean bot mentions like <@U12345>
+            clean_text = re.sub(r'<@[A-Z0-9]+>', '', user_input).strip()
+            if not clean_text:
+                clean_text = "Hello"
+            sanitized_input = sanitize_input(clean_text)
             if not sanitized_input:
                 return
-            
+
             # Check if the thread is currently paused on an interrupt
             current_state = graph.get_state(config)
             if current_state and current_state.tasks and any(task.interrupts for task in current_state.tasks):
-                # Resume the graph by passing the user's response to the interrupt via Command.
-                # Feedback/redirection is embedded directly into the ToolMessage by limit_tool_retries
-                # to prevent message sequence validation errors.
-                response = graph.invoke(
-                    Command(resume=sanitized_input),
-                    config=config
-                )
+                input_payload = Command(resume=sanitized_input)
             else:
-                response = graph.invoke({"messages": [HumanMessage(content=sanitized_input)]}, config=config)
-                
+                input_payload = {"messages": [HumanMessage(content=sanitized_input)]}
+
+            status_msg = say("_🤔 Processing request..._")
+            status_ts = None
+            status_channel = channel_id
+            if isinstance(status_msg, dict):
+                status_ts = status_msg.get("ts")
+                status_channel = status_msg.get("channel", channel_id)
+            elif hasattr(status_msg, "get"):
+                status_ts = status_msg.get("ts")
+                status_channel = status_msg.get("channel", channel_id)
+            elif hasattr(status_msg, "data") and isinstance(status_msg.data, dict):
+                status_ts = status_msg.data.get("ts")
+                status_channel = status_msg.data.get("channel", channel_id)
+
+            status_lines = ["_🤔 Processing request..._"]
+            for stream_event in graph.stream(input_payload, config=config, stream_mode="updates"):
+                for node_name, update in stream_event.items():
+                    if not isinstance(update, dict):
+                        continue
+                    if node_name == "update_plan_state":
+                        new_plan = update.get("plan")
+                        if new_plan:
+                            slack_plan = []
+                            for step in new_plan:
+                                s = step.replace("[ ]", "⬜").replace("[x]", "✅").replace("[/]", "⏳")
+                                slack_plan.append(f"  {s}")
+                            plan_text = "\n".join(slack_plan)
+                            status_lines.append(f"\n📋 *Active Task Plan:*\n{plan_text}\n")
+                            if status_ts:
+                                try:
+                                    app.client.chat_update(channel=status_channel, ts=status_ts, text="\n".join(status_lines))
+                                except Exception as e:
+                                    logger.debug(f"Failed to update status message: {e}")
+                        continue
+
+                    messages = update.get("messages", [])
+                    if not messages:
+                        continue
+                    last_msg = messages[-1]
+                    if node_name == "judge":
+                        tool_calls = getattr(last_msg, "tool_calls", None)
+                        if tool_calls:
+                            tool_names = [call.get("name") for call in tool_calls]
+                            status_lines.append(f"• Routing to tool(s): `{', '.join(tool_names)}`")
+                            if status_ts:
+                                try:
+                                    app.client.chat_update(channel=status_channel, ts=status_ts, text="\n".join(status_lines))
+                                except Exception as e:
+                                    logger.debug(f"Failed to update status message: {e}")
+                    elif node_name == "tools":
+                        for t_msg in messages:
+                            t_name = getattr(t_msg, "name", "tool")
+                            status_lines.append(f"• Completed tool: `{t_name}`")
+                            if status_ts:
+                                try:
+                                    app.client.chat_update(channel=status_channel, ts=status_ts, text="\n".join(status_lines))
+                                except Exception as e:
+                                    logger.debug(f"Failed to update status message: {e}")
+
+            # Always remove the placeholder status message once processing completes or pauses
+            if status_ts:
+                try:
+                    app.client.chat_delete(channel=status_channel, ts=status_ts)
+                except Exception as e:
+                    logger.warning(f"Failed to delete status message {status_ts}: {e}")
+
             # Check if graph paused again after invocation
             new_state = graph.get_state(config)
             if new_state and new_state.tasks and any(task.interrupts for task in new_state.tasks):
-                # It paused! Ask the user the question in Slack and exit early
                 interrupt_value = next(task.interrupts[0].value for task in new_state.tasks if task.interrupts)
                 say(f"⚠️ *Human-in-the-loop Action Required:*\n{interrupt_value}")
                 return
-            
+
+            response = new_state.values
             # Extract the final agent response
             agent_message = response["messages"][-1].content
             if isinstance(agent_message, list):
-                # Handle cases where the LLM returns multimodal/complex blocks
                 text_blocks = [block.get("text") for block in agent_message if isinstance(block, dict) and block.get("type") == "text"]
                 final_message = "".join(filter(None, text_blocks))
             else:
-                # Standard text string response
                 final_message = str(agent_message)
-            
+
             # Convert Markdown formatting to Slack mrkdwn
             final_message = format_for_slack(final_message)
-            
-            # Send the result back to the Slack channel/thread
-            say(final_message)
-    
+
+            # Check for file uploads in the current turn's tool messages
+            last_human_idx = -1
+            for i, msg in enumerate(response["messages"]):
+                if getattr(msg, "type", None) == "human":
+                    last_human_idx = i
+
+            files_to_upload = []
+            for msg in response["messages"][last_human_idx+1:]:
+                if getattr(msg, "type", None) == "tool":
+                    matches = re.findall(r'\[UPLOAD_FILE:(.*?)\]', str(msg.content))
+                    for match in matches:
+                        path = match.strip()
+                        if path not in files_to_upload and os.path.exists(path):
+                            files_to_upload.append(path)
+
+            # Clean up any leaked [UPLOAD_FILE:...] tags from the text
+            final_message = re.sub(r'\[UPLOAD_FILE:.*?\]', '', final_message).strip()
+
+            if files_to_upload:
+                # Upload files via Slack API
+                for i, file_path in enumerate(files_to_upload):
+                    try:
+                        comment = final_message if final_message and i == len(files_to_upload) - 1 else None
+                        app.client.files_upload_v2(
+                            channel=channel_id,
+                            thread_ts=thread_ts,
+                            file=file_path,
+                            initial_comment=comment
+                        )
+                    except Exception as e:
+                        logger.error(f"Failed to upload file to Slack: {e}", exc_info=True)
+                        say(f"_Error: Failed to upload file. {str(e)}_")
+                    finally:
+                        try:
+                            if os.path.exists(file_path) and "screenshots" in file_path:
+                                os.remove(file_path)
+                                logger.info(f"Deleted temporary screenshot file: {file_path}")
+                        except Exception as del_e:
+                            logger.error(f"Failed to delete temporary file {file_path}: {del_e}")
+            else:
+                if final_message:
+                    say(final_message)
+
     except TimeoutError:
-        logger.warning(f"TimeoutError: Request timed out for session {session_id}")
+        logger.warning(f"TimeoutError: Request timed out for session {event.get('channel')}")
         say("I'm sorry, but that request took too long to process and timed out. Please try asking again.\n")
     except GraphRecursionError:
-        logger.warning(f"GraphRecursionError: Hit recursion limit for session {session_id}")
+        logger.warning("GraphRecursionError: Hit recursion limit")
         say("I reached the maximum number of allowed steps (recursion limit) and had to stop. Please simplify your request or check for forbidden commands.\n")
     except Exception as e:
         logger.error(f"Unexpected error processing message: {str(e)}", exc_info=True)
         say(f"An unexpected error occurred: {str(e)}")
+
+@app.event("app_mention")
+@app.message(".*")
+def handle_slack_message(body, say):
+    event = body.get("event", {})
+    if event.get("bot_id") or event.get("subtype") in ["bot_message", "message_changed", "channel_join", "channel_leave"]:
+        return
+
+    user_input = event.get("text")
+    if not user_input or not user_input.strip():
+        return
+
+    if is_duplicate_message(event):
+        return
+
+    threading.Thread(
+        target=_process_message_background,
+        args=(event, say),
+        daemon=True
+    ).start()
 
 if __name__ == "__main__":
     # Start the Socket Mode handler using your App-Level Token
